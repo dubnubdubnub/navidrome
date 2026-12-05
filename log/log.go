@@ -53,9 +53,14 @@ var redacted = &Hook{
 		// optional underscore: the API accepts api_key, apikey and ApiKey alike.
 		"(?i)([^\\w]api_?key=)[^&\\s]+",
 
-		// Sensitive request headers, logged as a JSON blob at trace level and never matched by the
-		// query-param patterns above. Blank the whole value array; values may hold escaped quotes.
-		`(?i)("(?:Authorization|X-Emby-Token|X-MediaBrowser-Token|X-Nd-Authorization)":\[")[^\]]*("\])`,
+		// Sensitive request headers, logged as a JSON blob at trace level (server/middlewares.go
+		// requestLogger) and never matched by the query-param patterns above. Blank the whole
+		// value array. The array is matched as JSON strings, so a value holding `]`, an escaped
+		// quote or several values cannot end the match early and leak the rest. Cookie and
+		// Set-Cookie carry session cookies (Navidrome's own jwt cookie, and SSO cookies a browser
+		// sends to every host under the parent domain); Cf-Access-Jwt-Assertion is Cloudflare
+		// Access's identity token.
+		`(?i)("(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie|Cf-Access-Jwt-Assertion|X-Emby-Token|X-MediaBrowser-Token|X-Nd-Authorization)":\[")(?:[^"\\]|\\.)*(?:","(?:[^"\\]|\\.)*)*("\])`,
 	},
 }
 

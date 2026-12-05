@@ -291,5 +291,21 @@ var _ = Describe("Logger", func() {
 			Expect(got).ToNot(ContainSubstring("secret"))
 			Expect(got).To(ContainSubstring(`"User-Agent":["Finamp/1.0"]`))
 		})
+
+		It("redacts cookies and Access assertions, whole arrays, whatever the values hold", func() {
+			h := http.Header{
+				"Cookie":                  {`_dubcluster_sso_v2=sso-secret]tail-secret; nd=jwt-secret`},
+				"Set-Cookie":              {`a=one-secret`, `b="quoted\"-secret"`},
+				"Cf-Access-Jwt-Assertion": {"cf-secret.payload-secret.sig-secret"},
+				"Proxy-Authorization":     {"Basic proxy-secret"},
+				"Accept":                  {"*/*"},
+			}
+			blob, _ := json.Marshal(h)
+			got := Redact(string(blob))
+			Expect(got).ToNot(ContainSubstring("secret"))
+			Expect(got).To(ContainSubstring(`"Cookie":["[REDACTED]"]`))
+			Expect(got).To(ContainSubstring(`"Set-Cookie":["[REDACTED]"]`))
+			Expect(got).To(ContainSubstring(`"Accept":["*/*"]`))
+		})
 	})
 })
