@@ -60,7 +60,7 @@ var redacted = &Hook{
 		// Set-Cookie carry session cookies (Navidrome's own jwt cookie, and SSO cookies a browser
 		// sends to every host under the parent domain); Cf-Access-Jwt-Assertion is Cloudflare
 		// Access's identity token.
-		`(?i)("(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie|Cf-Access-Jwt-Assertion|X-Emby-Token|X-MediaBrowser-Token|X-Nd-Authorization)":\[")(?:[^"\\]|\\.)*(?:","(?:[^"\\]|\\.)*)*("\])`,
+		`(?i)("(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie|Cf-Access-Jwt-Assertion|X-Emby-Authorization|X-Emby-Token|X-MediaBrowser-Token|X-Nd-Authorization)":\[")(?:[^"\\]|\\.)*(?:","(?:[^"\\]|\\.)*)*("\])`,
 	},
 }
 

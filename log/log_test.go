@@ -298,6 +298,7 @@ var _ = Describe("Logger", func() {
 				"Set-Cookie":              {`a=one-secret`, `b="quoted\"-secret"`},
 				"Cf-Access-Jwt-Assertion": {"cf-secret.payload-secret.sig-secret"},
 				"Proxy-Authorization":     {"Basic proxy-secret"},
+				"X-Emby-Authorization":    {`MediaBrowser Client="x", Token="emby-auth-secret"`},
 				"Accept":                  {"*/*"},
 			}
 			blob, _ := json.Marshal(h)
