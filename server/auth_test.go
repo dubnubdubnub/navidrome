@@ -224,6 +224,38 @@ var _ = Describe("Auth", func() {
 				Expect(resp.Code).To(Equal(http.StatusUnauthorized))
 			})
 
+			It("logs a failed login without the request headers", func() {
+				l, hook := test.NewNullLogger()
+				prevLogger := log.SetDefaultLogger(l)
+				prevLevel := log.CurrentLevel()
+				log.SetLevel(log.LevelWarn)
+				DeferCleanup(func() {
+					log.SetDefaultLogger(prevLogger)
+					log.SetLevel(prevLevel)
+				})
+				req.Header.Set("Cookie", "_sso_session=secret-cookie-value")
+				req.Header.Set("Authorization", "Bearer secret-bearer-value")
+				req.RemoteAddr = "203.0.113.7:4321"
+
+				login(ds)(resp, req)
+
+				Expect(resp.Code).To(Equal(http.StatusUnauthorized))
+				var entry *logrus.Entry
+				for _, e := range hook.AllEntries() {
+					if e.Message == "Unsuccessful login" {
+						entry = e
+					}
+				}
+				Expect(entry).ToNot(BeNil())
+				Expect(entry.Data).To(HaveKeyWithValue("username", "janedoe"))
+				Expect(entry.Data).To(HaveKeyWithValue("remoteAddr", "203.0.113.7:4321"))
+				Expect(entry.Data).ToNot(HaveKey("request"))
+				line, err := entry.String()
+				Expect(err).ToNot(HaveOccurred())
+				Expect(line).ToNot(ContainSubstring("secret-cookie-value"))
+				Expect(line).ToNot(ContainSubstring("secret-bearer-value"))
+			})
+
 			It("rejects a request body larger than the limit", func() {
 				body := `{"username":"janedoe", "password":"abc123", "padding":"` + strings.Repeat("x", MaxLoginBodySize) + `"}`
 				req = httptest.NewRequest("POST", "/login", strings.NewReader(body))
