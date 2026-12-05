@@ -55,7 +55,10 @@ func doLogin(ds model.DataStore, username string, password string, w http.Respon
 		return
 	}
 	if user == nil {
-		log.Warn(r, "Unsuccessful login", "username", username, "request", r.Header)
+		// Never log r.Header here: it carries Cookie and Authorization (an SSO session
+		// cookie for a sibling host on the same parent domain reached Loki this way).
+		// RemoteAddr is the resolved client IP (ClientIPHeader / mirrorClientIP).
+		log.Warn(r, "Unsuccessful login", "username", username, "remoteAddr", r.RemoteAddr)
 		_ = rest.RespondWithError(w, http.StatusUnauthorized, "Invalid username or password")
 		return
 	}
