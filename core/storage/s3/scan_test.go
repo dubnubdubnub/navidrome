@@ -97,3 +97,49 @@ var _ = Describe("Scan listing", func() {
 		Expect(indexed).To(BeNil())
 	}, Entry("directory shadowed by file", "artist"), Entry("file shadowed by directory", "artist/record.flac/child"), Entry("ambiguous relative key", "artist/../bad"))
 })
+
+var _ = Describe("Scan metadata reads", func() {
+	DescribeTable("distinguishes object read failures from malformed audio",
+		func(mode string, wantErr bool) {
+			var reads atomic.Int32
+			mf := withServer("s3://music", func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("list-type") == "2" {
+					_, _ = io.WriteString(w, "<ListBucketResult><Contents><Key>album/track.flac</Key><Size>1024</Size></Contents></ListBucketResult>")
+					return
+				}
+				if r.Method == http.MethodHead {
+					w.Header().Set("Content-Length", "1024")
+					w.Header().Set("Last-Modified", "Tue, 17 Nov 2026 12:34:56 GMT")
+					return
+				}
+				reads.Add(1)
+				if mode == "denied" {
+					rejectList(w, r)
+					return
+				}
+				n := 1024
+				if mode == "short" {
+					n = 512
+				}
+				w.Header().Set("Last-Modified", "Tue, 17 Nov 2026 12:34:56 GMT")
+				w.Header().Set("Content-Type", "application/octet-stream")
+				_, _ = w.Write(make([]byte, n))
+			})
+			indexed, err := prepare(context.Background(), mf)
+			Expect(err).NotTo(HaveOccurred())
+			tags, err := indexed.ReadTags("album/track.flac")
+			Expect(reads.Load()).To(BeNumerically(">", 0))
+			if wantErr {
+				Expect(reads.Load()).To(Equal(int32(1)))
+				Expect(err).To(MatchError(storage.ErrIncompleteRead))
+				Expect(tags).To(BeNil())
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(tags).To(BeEmpty())
+			}
+		},
+		Entry("denied GET", "denied", true),
+		Entry("short GET", "short", true),
+		Entry("unparseable audio", "malformed", false),
+	)
+})

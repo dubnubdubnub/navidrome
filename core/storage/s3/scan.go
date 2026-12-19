@@ -3,13 +3,16 @@ package s3
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/navidrome/navidrome/core/storage"
+	"github.com/navidrome/navidrome/model/metadata"
 )
 
 // scanFS keeps metadata for one scan. File contents still use ranged GETs.
@@ -112,4 +115,67 @@ func (s *scanFS) Open(name string) (fs.File, error) {
 		return &s3Dir{name: name, entries: slices.Clone(s.children[name]), read: true}, nil
 	}
 	return newS3File(s.s3FS, name, fi.size, fi.modTime), nil
+}
+
+// A tag extractor can ignore a broken file. A failed GET must still fail the batch
+// so an unchanged folder can be retried on the next quick scan.
+func (s *scanFS) ReadTags(paths ...string) (map[string]metadata.Info, error) {
+	batch := &tagBatch{scanFS: s}
+	tags, err := readTags(s, s.newExtractor(batch, "s3://"+s.bucket), paths...)
+	if failure := batch.failure(); failure != nil {
+		return nil, fmt.Errorf("%w: %w", storage.ErrIncompleteRead, failure)
+	}
+	return tags, err
+}
+
+type tagBatch struct {
+	*scanFS
+	mu  sync.Mutex
+	err error
+}
+
+func (b *tagBatch) failure() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.err
+}
+
+func (b *tagBatch) fail(err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.err == nil {
+		b.err = err
+	}
+}
+
+func (b *tagBatch) Open(name string) (fs.File, error) {
+	if err := b.failure(); err != nil {
+		return nil, err
+	}
+	f, err := b.scanFS.Open(name)
+	if err != nil {
+		b.fail(err)
+		return nil, err
+	}
+	if file, ok := f.(*s3File); ok {
+		return &tagFile{s3File: file, batch: b}, nil
+	}
+	return f, nil
+}
+
+type tagFile struct {
+	*s3File
+	batch *tagBatch
+}
+
+func (f *tagFile) Read(p []byte) (int, error) {
+	// TagLib can probe the same bytes repeatedly after an I/O failure.
+	if err := f.batch.failure(); err != nil {
+		return 0, err
+	}
+	n, err := f.s3File.Read(p)
+	if err != nil && err != io.EOF {
+		f.batch.fail(err)
+	}
+	return n, err
 }

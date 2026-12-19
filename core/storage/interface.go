@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 
 	"github.com/navidrome/navidrome/model/metadata"
@@ -16,6 +17,9 @@ type MusicFS interface {
 	fs.FS
 	ReadTags(path ...string) (map[string]metadata.Info, error)
 }
+
+// ErrIncompleteRead prevents transient storage failures from committing a folder hash.
+var ErrIncompleteRead = errors.New("incomplete storage read")
 
 // ScanSource lets remote backends fail before a partial walk can invalidate the catalog.
 type ScanSource interface {

@@ -118,11 +118,11 @@ func (f *s3File) rangeGet(off, length int64) ([]byte, error) {
 	}
 	defer obj.Close()
 	data := make([]byte, length)
-	n, err := io.ReadFull(obj, data)
-	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+	_, err = io.ReadFull(obj, data)
+	if err != nil {
 		return nil, fmt.Errorf("s3: reading range of %s: %w", f.key, err)
 	}
-	return data[:n], nil
+	return data, nil
 }
 
 func (f *s3File) Close() error {

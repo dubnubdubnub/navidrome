@@ -282,6 +282,9 @@ func (p *phaseFolders) processFolder(entry *folderEntry) (*folderEntry, error) {
 	// Load metadata from files that need to be imported
 	if len(filesToImport) > 0 {
 		err = p.loadTagsFromFiles(entry, filesToImport)
+		if errors.Is(err, storage.ErrIncompleteRead) {
+			return entry, err
+		}
 		if err != nil {
 			log.Warn(p.ctx, "Scanner: Error loading tags from files. Skipping", "folder", entry.path, err)
 			p.state.sendWarning(fmt.Sprintf("Error loading tags from files in %s: %v", entry.path, err))
@@ -308,7 +311,7 @@ func (p *phaseFolders) loadTagsFromFiles(entry *folderEntry, toImport map[string
 	for chunk := range slice.CollectChunks(maps.Keys(toImport), filesBatchSize) {
 		allInfo, err := entry.job.fs.ReadTags(chunk...)
 		if err != nil {
-			log.Warn(p.ctx, "Scanner: Error extracting metadata from files. Skipping", "folder", entry.path, err)
+			log.Warn(p.ctx, "Scanner: Error extracting metadata from files", "folder", entry.path, err)
 			return err
 		}
 		for filePath, info := range allInfo {

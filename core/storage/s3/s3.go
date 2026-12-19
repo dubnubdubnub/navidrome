@@ -113,6 +113,7 @@ func (s *s3Storage) FS() (storage.MusicFS, error) {
 			s.initSt = fmt.Errorf("s3: no tag extractor registered (default %q missing)", consts.DefaultScannerExtractor)
 			return
 		}
+		sfs.newExtractor = ctor
 		sfs.extractor = ctor(sfs, "s3://"+s.bucket)
 		s.initFS = sfs
 	})
@@ -190,9 +191,10 @@ func normalizeEndpoint(endpoint string, defaultSSL bool) (host string, useSSL bo
 
 // s3FS implements storage.MusicFS over a single S3 bucket.
 type s3FS struct {
-	client    *minio.Client
-	bucket    string
-	extractor local.Extractor
+	client       *minio.Client
+	bucket       string
+	extractor    local.Extractor
+	newExtractor local.ExtractorConstructor
 }
 
 var (
@@ -203,13 +205,17 @@ var (
 )
 
 func (sfs *s3FS) ReadTags(paths ...string) (map[string]metadata.Info, error) {
-	res, err := sfs.extractor.Parse(paths...)
+	return readTags(sfs, sfs.extractor, paths...)
+}
+
+func readTags(source fs.FS, extractor local.Extractor, paths ...string) (map[string]metadata.Info, error) {
+	res, err := extractor.Parse(paths...)
 	if err != nil {
 		return nil, err
 	}
 	for p, v := range res {
 		if v.FileInfo == nil {
-			info, err := sfs.Stat(p)
+			info, err := fs.Stat(source, p)
 			if err != nil {
 				return nil, err
 			}
