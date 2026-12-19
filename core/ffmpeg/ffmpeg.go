@@ -422,7 +422,8 @@ func (j *ffCmd) start(ctx context.Context) error {
 	}
 	j.stderr = &bytes.Buffer{}
 	stderrWriter := &limitedWriter{buf: j.stderr, limit: 4096}
-	if log.IsGreaterOrEqualTo(log.LevelTrace) {
+	// A signed URL can span writes. Only emit its bounded, redacted error after Wait.
+	if log.IsGreaterOrEqualTo(log.LevelTrace) && !slices.ContainsFunc(j.args, isRemoteInput) {
 		cmd.Stderr = io.MultiWriter(os.Stderr, stderrWriter)
 	} else {
 		cmd.Stderr = stderrWriter

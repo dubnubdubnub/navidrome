@@ -81,6 +81,13 @@ func newScanJob(ctx context.Context, ds model.DataStore, lib model.Library, full
 		return nil, fmt.Errorf("getting fs for library: %w", err)
 	}
 
+	if source, ok := fsys.(storage.ScanSource); ok {
+		fsys, err = source.ForScan(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("preparing library listing: %w", err)
+		}
+	}
+
 	pid := lib.EffectivePID()
 	if lib.NeedsPIDRescan() {
 		msg := "Scanner: PID config changed, rescanning library in full"

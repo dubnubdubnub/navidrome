@@ -78,6 +78,23 @@ var _ = Describe("Config API", func() {
 				Expect(resp.Config).ToNot(BeEmpty())
 			})
 
+			It("omits both S3 key values from the serialized admin response", func() {
+				conf.Update(func(c *conf.Options) {
+					c.S3.AccessKey = "fixture-storage-client"
+					c.S3.SecretKey = "fixture-storage-private"
+					c.S3.Region = "example"
+				})
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, createAuthenticatedConfigRequest(adminToken))
+				Expect(w.Code).To(Equal(http.StatusOK))
+				Expect(w.Body.String()).NotTo(ContainSubstring("fixture-storage-"))
+				var resp configResponse
+				Expect(json.Unmarshal(w.Body.Bytes(), &resp)).To(Succeed())
+				Expect(resp.Config["S3"]).To(HaveKeyWithValue("AccessKey", "****"))
+				Expect(resp.Config["S3"]).To(HaveKeyWithValue("SecretKey", "****"))
+				Expect(resp.Config["S3"]).To(HaveKeyWithValue("Region", "example"))
+			})
+
 			It("redacts sensitive fields", func() {
 				conf.Update(func(c *conf.Options) {
 					c.LastFM.ApiKey = "secretapikey123"

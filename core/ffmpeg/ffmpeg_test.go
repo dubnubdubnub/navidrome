@@ -783,6 +783,36 @@ var _ = Describe("ffmpeg", func() {
 		})
 
 		Context("stderr capture", func() {
+			It("keeps a remote URL split over stderr writes out of trace output", func() {
+				trace, err := os.CreateTemp(GinkgoT().TempDir(), "trace")
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(trace.Close)
+				level := log.CurrentLevel()
+				log.SetLevel(log.LevelTrace)
+				DeferCleanup(log.SetLevel, level)
+				exe := fakeproc.Install(GinkgoT(), fakeproc.Behavior{})
+				j := &ffCmd{args: []string{exe, "-i", "https://example.invalid/song.flac?X-Amz-Signature=fixture"}}
+				j.PipeReader, j.out = io.Pipe()
+				DeferCleanup(j.Close)
+				DeferCleanup(j.out.Close)
+				func() {
+					previous := os.Stderr
+					os.Stderr = trace
+					defer func() { os.Stderr = previous }()
+					Expect(j.start(GinkgoT().Context())).To(Succeed())
+				}()
+				Expect(j.cmd.Wait()).To(Succeed())
+				for _, part := range []string{"codec failure: https://example.invalid/file?X-Am", "z-Signature=fixture", "-private"} {
+					_, err := io.WriteString(j.cmd.Stderr, part)
+					Expect(err).NotTo(HaveOccurred())
+				}
+				seen, err := os.ReadFile(trace.Name())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(seen)).NotTo(ContainSubstring("fixture-private"))
+				Expect(Redact(j.stderr.String())).To(ContainSubstring("codec failure"))
+				Expect(Redact(j.stderr.String())).NotTo(ContainSubstring("fixture-private"))
+			})
+
 			It("should include stderr in error when process fails", func() {
 				ff := &ffmpeg{}
 				ctx := GinkgoT().Context()

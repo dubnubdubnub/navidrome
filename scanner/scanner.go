@@ -348,12 +348,15 @@ func (s *scannerImpl) runUpdateLibraries(ctx context.Context, state *scanState) 
 		start := time.Now()
 		return s.ds.WithTxRetry(ctx, func(ctx context.Context, tx model.DataStore) error {
 			for _, lib := range state.libraries {
+				if state.failedLibs[lib.ID] {
+					continue
+				}
 				if err := tx.Library().ScanEnd(ctx, lib.ID); err != nil {
 					return fmt.Errorf("updating last scan completed for %s: %w", lib.Name, err)
 				}
 				// A selective scan covers only part of the library, so the rest may still use the old PID
-				// config. A library that could not be scanned did not apply it either.
-				if !state.isSelectiveScan() && !state.failedLibs[lib.ID] {
+				// config.
+				if !state.isSelectiveScan() {
 					if err := tx.Library().SetScannedPID(ctx, lib.ID, lib.EffectivePID()); err != nil {
 						return fmt.Errorf("updating PID conf for %s: %w", lib.Name, err)
 					}

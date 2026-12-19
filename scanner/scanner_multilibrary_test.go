@@ -1021,7 +1021,7 @@ var _ = Describe("Scanner - Multi-Library", func() {
 			Expect(albumsOf(lib2.ID)).To(HaveLen(2))
 		})
 
-		It("does not record the PID config for a library that could not be scanned", func() {
+		It("does not record scan completion or PID config for a library that could not be scanned", func() {
 			Expect(runScanner(ctx, true)).To(Succeed())
 			broken := model.Library{Name: "Broken", Path: "unregistered:///music", PIDAlbum: "folder"}
 			Expect(ds.Library().Put(ctx, &broken)).To(Succeed())
@@ -1031,6 +1031,8 @@ var _ = Describe("Scanner - Multi-Library", func() {
 
 			reloaded, err := ds.Library().Get(ctx, broken.ID)
 			Expect(err).ToNot(HaveOccurred())
+			Expect(reloaded.LastScanAt).To(BeZero())
+			Expect(reloaded.LastScanStartedAt).NotTo(BeZero())
 			Expect(reloaded.PIDChanged()).To(BeTrue())
 		})
 

@@ -59,12 +59,19 @@ func newS3Storage(u url.URL) storage.Storage {
 }
 
 func (s *s3Storage) connect() (*minio.Client, error) {
+	u := s.u
+	root := ""
+	if u.Host == "" {
+		root = "/" + s.bucket
+	}
+	if s.bucket == "" || strings.ContainsAny(s.bucket, "/:") || s.bucket == "." || s.bucket == ".." ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+		(u.EscapedPath() != root && u.EscapedPath() != root+"/") {
+		return nil, fmt.Errorf("s3: expected a bucket root (s3://bucket)")
+	}
 	cfg := loadConfig()
 	if cfg.Endpoint == "" {
 		return nil, fmt.Errorf("s3: no endpoint configured (set S3.Endpoint or ND_S3_ENDPOINT)")
-	}
-	if s.bucket == "" {
-		return nil, fmt.Errorf("s3: no bucket in library path %q", s.u.String())
 	}
 
 	host, useSSL := normalizeEndpoint(cfg.Endpoint, cfg.UseSSL)

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 
@@ -11,6 +12,15 @@ import (
 )
 
 var _ = Describe("trackScanInteractively", func() {
+	It("reports a cancelled scan to the command", func() {
+		ctx, cancel := context.WithCancel(GinkgoT().Context())
+		cancel()
+		progress := make(chan *scanner.ProgressInfo)
+		changed, err := trackScanInteractively(ctx, progress)
+		Expect(changed).To(BeFalse())
+		Expect(err).To(MatchError(context.Canceled))
+	})
+
 	It("reports changes and scan errors", func() {
 		progress := make(chan *scanner.ProgressInfo, 2)
 		progress <- &scanner.ProgressInfo{ChangesDetected: true}

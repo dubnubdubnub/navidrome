@@ -1,6 +1,7 @@
 package s3
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -41,7 +42,11 @@ func (sfs *s3FS) Open(name string) (fs.File, error) {
 	}
 
 	// Not an object: treat as a directory if any object has it as a prefix.
-	if sfs.dirExists(name) {
+	exists, err := sfs.dirExists(name)
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
+	}
+	if exists {
 		return &s3Dir{sfs: sfs, name: name}, nil
 	}
 	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
@@ -62,7 +67,11 @@ func (sfs *s3FS) Stat(name string) (fs.FileInfo, error) {
 	if !isNotFound(err) {
 		return nil, &fs.PathError{Op: "stat", Path: name, Err: err}
 	}
-	if sfs.dirExists(name) {
+	exists, err := sfs.dirExists(name)
+	if err != nil {
+		return nil, &fs.PathError{Op: "stat", Path: name, Err: err}
+	}
+	if exists {
 		return &s3FileInfo{name: path.Base(name), dir: true}, nil
 	}
 	return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrNotExist}
@@ -117,16 +126,17 @@ func (sfs *s3FS) ReadDir(name string) ([]fs.DirEntry, error) {
 
 // dirExists reports whether any object exists under the given path as a prefix,
 // i.e. whether the path should be treated as a directory.
-func (sfs *s3FS) dirExists(name string) bool {
-	prefix := name + "/"
-	opts := minio.ListObjectsOptions{Prefix: prefix, Recursive: false, MaxKeys: 1}
-	for obj := range sfs.client.ListObjects(sfs.ctx(), sfs.bucket, opts) {
+func (sfs *s3FS) dirExists(name string) (bool, error) {
+	ctx, cancel := context.WithCancel(sfs.ctx())
+	defer cancel()
+	opts := minio.ListObjectsOptions{Prefix: name + "/", Recursive: false, MaxKeys: 1}
+	for obj := range sfs.client.ListObjects(ctx, sfs.bucket, opts) {
 		if obj.Err != nil {
-			return false
+			return false, obj.Err
 		}
-		return true
+		return true, nil
 	}
-	return false
+	return false, ctx.Err()
 }
 
 func isNotFound(err error) bool {
