@@ -128,11 +128,11 @@ func Explainable(kind model.Kind) bool {
 func MayFetchExternal(kind model.Kind) bool {
 	switch kind {
 	case model.KindArtistArtwork:
-		return chainFetchesExternal(conf.Server.ArtistArtPriority)
+		return chainFetchesExternal(conf.Server().ArtistArtPriority)
 	case model.KindAlbumArtwork:
-		return chainFetchesExternal(conf.Server.CoverArtPriority)
+		return chainFetchesExternal(conf.Server().CoverArtPriority)
 	case model.KindPlaylistArtwork:
-		return conf.Server.EnableM3UExternalAlbumArt || chainFetchesExternal(conf.Server.CoverArtPriority)
+		return conf.Server().EnableM3UExternalAlbumArt || chainFetchesExternal(conf.Server().CoverArtPriority)
 	default:
 		return false
 	}
@@ -163,10 +163,10 @@ func ExternalLookupsPerItem(kind model.Kind, agents ImageAgentCount) int64 {
 		return int64(max(agents.Album, 1))
 	case model.KindPlaylistArtwork:
 		var n int64
-		if conf.Server.EnableM3UExternalAlbumArt {
+		if conf.Server().EnableM3UExternalAlbumArt {
 			n++
 		}
-		if chainFetchesExternal(conf.Server.CoverArtPriority) {
+		if chainFetchesExternal(conf.Server().CoverArtPriority) {
 			n += PlaylistGridSamples * int64(max(agents.Album, 1))
 		}
 		return n
@@ -183,8 +183,9 @@ func chainFetchesExternal(priority string) bool {
 	return false
 }
 
-// Album and artist fetches stop here when the resolver is local-only, rather than at each point in
-// the chain walk; resolvePlaylist gates the third network path, the m3u image URL, itself.
+// fetchExternalAlbum and fetchExternalArtist are where album and artist fetches stop when the resolver is
+// local-only, rather than at each point in the chain walk; resolvePlaylist gates the third network path,
+// the m3u image URL, itself.
 func (r *resolver) fetchExternalAlbum(ctx context.Context, al model.Album) (io.ReadCloser, string, error) {
 	if r.ext == nil {
 		return nil, "", nil
@@ -199,9 +200,9 @@ func (r *resolver) fetchExternalArtist(ctx context.Context, ar model.Artist) (io
 	return fetchArtistImage(ctx, r.ext.agents, r.ext.gate, ar)
 }
 
-// resolveAlbum walks conf.Server.CoverArtPriority over the folder, embedded and external sources.
+// resolveAlbum walks conf.Server().CoverArtPriority over the folder, embedded and external sources.
 func (r *resolver) resolveAlbum(ctx context.Context, albumID string) (resolution, error) {
-	al, err := r.ds.Album(ctx).Get(albumID)
+	al, err := r.ds.Album().Get(ctx, albumID)
 	if err != nil {
 		return resolution{}, err
 	}
@@ -215,7 +216,7 @@ func (r *resolver) resolveAlbum(ctx context.Context, albumID string) (resolution
 	}
 
 	chain := chainState{trace: traceFrom(ctx)}
-	for pattern := range strings.SplitSeq(strings.ToLower(conf.Server.CoverArtPriority), ",") {
+	for pattern := range strings.SplitSeq(strings.ToLower(conf.Server().CoverArtPriority), ",") {
 		pattern = strings.TrimSpace(pattern)
 		if pattern == "" {
 			continue
@@ -244,9 +245,9 @@ func (r *resolver) resolveAlbum(ctx context.Context, albumID string) (resolution
 	return chain.exhausted(), nil
 }
 
-// resolveArtist tries the uploaded image first, then walks conf.Server.ArtistArtPriority.
+// resolveArtist tries the uploaded image first, then walks conf.Server().ArtistArtPriority.
 func (r *resolver) resolveArtist(ctx context.Context, artistID string) (resolution, error) {
-	ar, err := r.ds.Artist(ctx).Get(artistID)
+	ar, err := r.ds.Artist().Get(ctx, artistID)
 	if err != nil {
 		return resolution{}, err
 	}
@@ -262,7 +263,7 @@ func (r *resolver) resolveArtist(ctx context.Context, artistID string) (resoluti
 	}
 
 	// Only consider albums where the artist is the sole album artist.
-	als, err := r.ds.Album(ctx).GetAll(model.QueryOptions{Filters: persistence.SoleAlbumArtistFilter(artistID)})
+	als, err := r.ds.Album().GetAll(ctx, model.QueryOptions{Filters: persistence.SoleAlbumArtistFilter(artistID)})
 	if err != nil {
 		return resolution{}, err
 	}
@@ -282,7 +283,7 @@ func (r *resolver) resolveArtist(ctx context.Context, artistID string) (resoluti
 		}
 	}
 
-	for pattern := range strings.SplitSeq(strings.ToLower(conf.Server.ArtistArtPriority), ",") {
+	for pattern := range strings.SplitSeq(strings.ToLower(conf.Server().ArtistArtPriority), ",") {
 		pattern = strings.TrimSpace(pattern)
 		if pattern == "" {
 			continue
@@ -331,7 +332,7 @@ const PlaylistGridSamples = 4
 
 // resolvePlaylist tries the uploaded image, the sidecar and ExternalImageURL, then a generated grid.
 func (r *resolver) resolvePlaylist(ctx context.Context, playlistID string) (resolution, error) {
-	pl, err := r.ds.Playlist(ctx).Get(playlistID)
+	pl, err := r.ds.Playlist().Get(ctx, playlistID)
 	if err != nil {
 		return resolution{}, err
 	}
@@ -365,7 +366,7 @@ func (r *resolver) resolvePlaylist(ctx context.Context, playlistID string) (reso
 		// The remote fetch and the generated grid are worker-only; a request must do neither.
 		return resolution{}, nil
 	}
-	if remoteImg != nil && conf.Server.EnableM3UExternalAlbumArt {
+	if remoteImg != nil && conf.Server().EnableM3UExternalAlbumArt {
 		sf := func() (io.ReadCloser, string, error) { return fromURL(ctx, remoteImg) }
 		if res, ok, err := resolveExternalStep(r.ext.gate, "m3u", sf); ok {
 			return res, nil
@@ -377,8 +378,11 @@ func (r *resolver) resolvePlaylist(ctx context.Context, playlistID string) (reso
 		}
 	}
 
-	albumIDs, err := r.ds.Playlist(ctx).Tracks(pl.ID, false).
-		GetAlbumIDs(model.QueryOptions{Max: PlaylistGridSamples, Sort: "random()"})
+	tracks := r.ds.Playlist().Tracks(ctx, pl.ID, false)
+	if tracks == nil {
+		return resolution{}, fmt.Errorf("resolvePlaylist: could not load tracks for playlist %s", pl.ID)
+	}
+	albumIDs, err := tracks.GetAlbumIDs(ctx, model.QueryOptions{Max: PlaylistGridSamples, Sort: "random()"})
 	if err != nil {
 		return resolution{}, err
 	}
@@ -431,7 +435,7 @@ func (r *resolver) resolvePlaylist(ctx context.Context, playlistID string) (reso
 
 // resolveRadio serves only an uploaded image; there is no fallback.
 func (r *resolver) resolveRadio(ctx context.Context, radioID string) (resolution, error) {
-	radio, err := r.ds.Radio(ctx).Get(radioID)
+	radio, err := r.ds.Radio().Get(ctx, radioID)
 	if err != nil {
 		return resolution{}, err
 	}
@@ -442,13 +446,13 @@ func (r *resolver) resolveRadio(ctx context.Context, radioID string) (resolution
 // resolveMediaFile resolves a track's own embedded art only, so disabled or missing cover art
 // is a definitive absent.
 func (r *resolver) resolveMediaFile(ctx context.Context, id string) (resolution, error) {
-	mf, err := r.ds.MediaFile(ctx).Get(id)
+	mf, err := r.ds.MediaFile().Get(ctx, id)
 	if err != nil {
 		return resolution{}, err
 	}
 	chain := chainState{trace: traceFrom(ctx)}
 	switch {
-	case !conf.Server.EnableMediaFileCoverArt:
+	case !conf.Server().EnableMediaFileCoverArt:
 		chain.record("embedded", OutcomeSkipped, "EnableMediaFileCoverArt is off")
 		return resolution{}, nil
 	case !mf.HasCoverArt:
@@ -466,7 +470,7 @@ func (r *resolver) resolveMediaFile(ctx context.Context, id string) (resolution,
 	return chain.exhausted(), nil
 }
 
-// resolveDisc walks conf.Server.DiscArtPriority. Disc artwork keeps no state row and is never
+// resolveDisc walks conf.Server().DiscArtPriority. Disc artwork keeps no state row and is never
 // queued: the serving path reads it through on every request, so this only ever explains.
 func (r *resolver) resolveDisc(ctx context.Context, id string) (resolution, error) {
 	dr, err := newDiscArtworkReader(ctx, r.ds, model.ArtworkID{Kind: model.KindDiscArtwork, ID: id})
@@ -474,7 +478,7 @@ func (r *resolver) resolveDisc(ctx context.Context, id string) (resolution, erro
 		return resolution{}, err
 	}
 	chain := chainState{trace: traceFrom(ctx)}
-	return dr.selectImage(ctx, r.ffmpeg, conf.Server.DiscArtPriority, &chain)
+	return dr.selectImage(ctx, r.ffmpeg, conf.Server().DiscArtPriority, &chain)
 }
 
 // resolveExternalStep runs a single external sourceFunc through the named gate. A not-found is a
@@ -515,13 +519,16 @@ func resolveEmbedded(ctx context.Context, lib libraryView, ffm ffmpeg.FFmpeg, em
 		return resolution{}, false
 	}
 	abs := lib.Abs(embedRel)
+	// Stat before extracting: an edit landing in between must leave refMtime older than the bytes,
+	// so the serve-time mtime check re-resolves instead of trusting stale bytes.
+	refMtime := mtimeViaFS(lib.FS, embedRel)
 	var unreadable bool
 	// ffmpeg gets a presigned URL on s3:// (ffmpegInput); sourcePath stays the
 	// library path so a signed URL is never persisted into the artwork record.
 	for _, sf := range []sourceFunc{fromTag(ctx, lib.FS, embedRel), fromFFmpegTag(ctx, ffm, lib.ffmpegInput(ctx, embedRel))} {
 		r, _, err := sf()
 		if r != nil {
-			return lib.withBacking(resolution{reader: r, source: "embedded", sourcePath: abs, refMtime: mtimeViaFS(lib.FS, embedRel)}), true
+			return lib.withBacking(resolution{reader: r, source: "embedded", sourcePath: abs, refMtime: refMtime}), true
 		}
 		unreadable = unreadable || errors.Is(err, errSourceUnreadable)
 	}
@@ -535,7 +542,7 @@ func resolveFolderSource(lib libraryView, sf sourceFunc) (resolution, bool) {
 	if r == nil {
 		return resolution{localError: errors.Is(err, errSourceUnreadable)}, false
 	}
-	return lib.withBacking(resolution{reader: r, source: "folder", sourcePath: lib.Abs(path), refMtime: mtimeViaFS(lib.FS, path)}), true
+	return lib.withBacking(resolution{reader: r, source: "folder", sourcePath: lib.Abs(path), refMtime: openedMtime(r)}), true
 }
 
 func resolveFolderFile(ctx context.Context, lib libraryView, imgFiles []string, pattern string) (resolution, bool) {
@@ -546,7 +553,7 @@ func resolveFolderFile(ctx context.Context, lib libraryView, imgFiles []string, 
 // Basename-only on purpose: the chain climbs parent folders, so a token's prefix is not fixed.
 func IsArtistImageFile(name string) bool {
 	name = strings.ToLower(name)
-	for pattern := range strings.SplitSeq(strings.ToLower(conf.Server.ArtistArtPriority), ",") {
+	for pattern := range strings.SplitSeq(strings.ToLower(conf.Server().ArtistArtPriority), ",") {
 		pattern = strings.TrimSpace(pattern)
 		if pattern == "" || pattern == externalCandidate || pattern == "image-folder" {
 			continue
@@ -559,7 +566,7 @@ func IsArtistImageFile(name string) bool {
 }
 
 func resolveArtistImageFolder(ar *model.Artist) (resolution, bool) {
-	folder := conf.Server.ArtistImageFolder
+	folder := conf.Server().ArtistImageFolder
 	if folder == "" {
 		return resolution{}, false
 	}
@@ -571,7 +578,7 @@ func resolveArtistFolderPattern(ctx context.Context, lib libraryView, artistFold
 	if r == nil {
 		return resolution{localError: errors.Is(err, errSourceUnreadable)}, false
 	}
-	return lib.withBacking(resolution{reader: r, source: "folder", sourcePath: path, refMtime: mtimeOf(path)}), true
+	return lib.withBacking(resolution{reader: r, source: "folder", sourcePath: path, refMtime: openedMtime(r)}), true
 }
 
 // resolveLocalFile opens an absolute path directly. A missing path is "no source"; any other
@@ -586,11 +593,17 @@ func resolveLocalFile(path, source string) (resolution, bool) {
 		// still name what faulted in the trace.
 		return resolution{source: source, localError: !errors.Is(err, fs.ErrNotExist)}, false
 	}
-	return resolution{reader: f, source: source, sourcePath: path, refMtime: mtimeOf(path)}, true
+	return resolution{reader: f, source: source, sourcePath: path, refMtime: openedMtime(f)}, true
 }
 
-func mtimeOf(path string) int64 {
-	info, err := os.Stat(path)
+// openedMtime stats the open handle, so a file renamed over the path cannot lend its mtime to the old
+// bytes. A reader with no Stat returns 0, which turns off openOriginal's mtime check for that item.
+func openedMtime(r io.Reader) int64 {
+	f, ok := r.(interface{ Stat() (fs.FileInfo, error) })
+	if !ok {
+		return 0
+	}
+	info, err := f.Stat()
 	if err != nil {
 		return 0
 	}

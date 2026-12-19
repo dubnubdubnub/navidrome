@@ -27,10 +27,12 @@ func TestRegistration(t *testing.T) {
 // rather than silently succeeding (per repo convention: prefer errors over silent failure).
 func TestFSRequiresEndpoint(t *testing.T) {
 	// Ensure no endpoint configured for this case.
-	prev := conf.Server.S3.Endpoint
-	conf.Server.S3.Endpoint = ""
+	prev := conf.Server().S3.Endpoint
+	conf.Update(func(c *conf.Options) {
+		c.S3.Endpoint = ""
+	})
 	t.Setenv("ND_S3_ENDPOINT", "")
-	defer func() { conf.Server.S3.Endpoint = prev }()
+	defer conf.Update(func(c *conf.Options) { c.S3.Endpoint = prev })
 
 	u, _ := url.Parse("s3://music")
 	_ = u

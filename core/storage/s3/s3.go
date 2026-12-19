@@ -94,7 +94,7 @@ func (s *s3Storage) FS() (storage.MusicFS, error) {
 		sfs := &s3FS{client: client, bucket: s.bucket}
 		// Build the tag extractor against this fs.FS, mirroring local storage's
 		// selection logic (fall back to the default if the configured one is missing).
-		id := conf.Server.Scanner.Extractor
+		id := conf.Server().Scanner.Extractor
 		ctor, ok := local.GetExtractor(id)
 		if !ok || ctor == nil {
 			if id != "" && id != consts.DefaultScannerExtractor {
@@ -126,13 +126,14 @@ type s3Config struct {
 }
 
 func loadConfig() s3Config {
+	current := conf.Server().S3
 	c := s3Config{
-		Endpoint:  conf.Server.S3.Endpoint,
-		Region:    conf.Server.S3.Region,
-		AccessKey: conf.Server.S3.AccessKey,
-		SecretKey: conf.Server.S3.SecretKey,
-		PathStyle: conf.Server.S3.PathStyle,
-		UseSSL:    conf.Server.S3.UseSSL,
+		Endpoint:  current.Endpoint,
+		Region:    current.Region,
+		AccessKey: current.AccessKey,
+		SecretKey: current.SecretKey,
+		PathStyle: current.PathStyle,
+		UseSSL:    current.UseSSL,
 	}
 	// Environment fallbacks (useful for test harnesses / containers).
 	c.Endpoint = firstNonEmpty(c.Endpoint, os.Getenv("ND_S3_ENDPOINT"))

@@ -58,12 +58,6 @@ func (ff *MockFFmpeg) ConvertAnimatedImage(_ context.Context, reader io.Reader, 
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
-func (ff *MockFFmpeg) Probe(context.Context, []string) (string, error) {
-	if ff.Error != nil {
-		return "", ff.Error
-	}
-	return "", nil
-}
 func (ff *MockFFmpeg) ProbeAudioStream(_ context.Context, filePath string) (*ffmpeg.AudioProbeResult, error) {
 	ff.ProbedPath = filePath
 	if ff.Error != nil {
@@ -79,7 +73,7 @@ func (ff *MockFFmpeg) CmdPath() (string, error) {
 	return "ffmpeg", nil
 }
 
-func (ff *MockFFmpeg) Version() string {
+func (ff *MockFFmpeg) Version(context.Context) string {
 	return "1.0"
 }
 
