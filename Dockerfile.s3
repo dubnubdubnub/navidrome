@@ -11,7 +11,7 @@ RUN npm run build -- --outDir=/build
 
 ########################################################################################################################
 ### Build the Navidrome server binary with the real UI embedded.
-FROM golang:1.27-bookworm AS build
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS build
 WORKDIR /src
 COPY . .
 # Overlay the built SPA so //go:embed build/* picks it up instead of the old stub.
@@ -21,6 +21,15 @@ ARG GIT_SHA
 RUN CGO_ENABLED=1 go build -tags=netgo,sqlite_fts5 \
     -ldflags="-X github.com/navidrome/navidrome/consts.gitTag=${UPSTREAM_VERSION}-s3 -X github.com/navidrome/navidrome/consts.gitSha=${GIT_SHA}" \
     -o /out/navidrome .
+
+# Release builds must carry the actual commit and its version ancestry.
+# A shallow clone previously gave the main module a v0.0.0 pseudo-version.
+RUN if [ -n "$GIT_SHA" ]; then \
+      go version -m /out/navidrome | awk -v sha="$GIT_SHA" '\
+        $1 == "mod" && $2 == "github.com/navidrome/navidrome" { print $2, $3; version = ($3 ~ /^v[0-9]+[.][0-9]+[.][0-9]+/ && $3 !~ /^v0[.]0[.]0-/) } \
+        $1 == "build" && $2 == "vcs.revision=" sha { revision = 1 } \
+        END { exit !(version && revision) }'; \
+    fi
 
 ########################################################################################################################
 ### Final runtime image.

@@ -67,7 +67,20 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat/s3-streaming' }}
+
+      # This fork does not publish the upstream release tags. Go uses the
+      # nearest ancestor tag when it stamps the module version in the binary.
+      - name: Verify the upstream tag and ancestry before building
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref="refs/tags/v$UPSTREAM_VERSION"
+          git fetch --no-tags https://github.com/navidrome/navidrome.git "$ref:$ref"
+          test "$(git rev-parse "$ref^{commit}")" = b2debbb31c4c75cfede0c9f757c1abd03de476d4
+          git merge-base --is-ancestor "$ref^{commit}" HEAD
+          test "$(git rev-parse HEAD)" = "$TAG"
 
       - uses: docker/login-action@v3
         if: env.PUSH == 'true'
