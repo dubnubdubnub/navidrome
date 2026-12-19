@@ -10,4 +10,4 @@ resources:
 images:
 - name: ghcr.io/dubnubdubnub/navidrome-s3
   newName: ghcr.io/dubnubdubnub/navidrome-s3
-  newTag: 0.65.0-s3-01dbcd529da03e21fd4d0f4bf49ca7d7b6bfd183
+  newTag: 0.65.0-s3-ea8113542ef966cfb3173f087f2d213ea735528a
