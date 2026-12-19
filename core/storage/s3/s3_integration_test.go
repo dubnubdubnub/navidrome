@@ -31,7 +31,9 @@ func TestS3Integration(t *testing.T) {
 	if os.Getenv("ND_S3_ENDPOINT") == "" {
 		t.Skip("ND_S3_ENDPOINT not set; skipping S3 integration test")
 	}
-	conf.Server.Scanner.Extractor = "taglib"
+	conf.Update(func(c *conf.Options) {
+		c.Scanner.Extractor = "taglib"
+	})
 
 	bucket := os.Getenv("ND_S3_BUCKET")
 	if bucket == "" {
@@ -151,7 +153,9 @@ func TestS3PresignedURL(t *testing.T) {
 	if os.Getenv("ND_S3_ENDPOINT") == "" {
 		t.Skip("ND_S3_ENDPOINT not set; skipping S3 presigned-URL test")
 	}
-	conf.Server.Scanner.Extractor = "taglib"
+	conf.Update(func(c *conf.Options) {
+		c.Scanner.Extractor = "taglib"
+	})
 
 	bucket := os.Getenv("ND_S3_BUCKET")
 	if bucket == "" {
@@ -199,22 +203,21 @@ func TestS3PresignedURL(t *testing.T) {
 	ctx := context.Background()
 	url, err := up.PresignedURL(ctx, track)
 	if err != nil {
-		t.Fatalf("PresignedURL(%q): %v", track, err)
+		t.Fatalf("PresignedURL failed (%T)", err)
 	}
 	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		t.Fatalf("expected http(s) presigned URL, got %q", url)
+		t.Fatal("expected an http(s) presigned URL")
 	}
-	t.Logf("PRESIGNED URL for %q:\n  %s", track, url)
 
 	// HTTP GET the first 16 bytes via a Range request, mirroring how ffmpeg reads the input.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		t.Fatalf("NewRequest: %v", err)
+		t.Fatalf("NewRequest failed (%T)", err)
 	}
 	req.Header.Set("Range", "bytes=0-15")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatalf("GET presigned URL: %v", err)
+		t.Fatalf("GET presigned URL failed (%T)", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
@@ -227,7 +230,7 @@ func TestS3PresignedURL(t *testing.T) {
 	if len(body) == 0 {
 		t.Fatal("presigned URL returned no data")
 	}
-	t.Logf("RANGE GET status=%s, read %d bytes (first bytes: % x)", resp.Status, len(body), body[:min(len(body), 8)])
+	t.Logf("RANGE GET status=%s, read %d bytes", resp.Status, len(body))
 }
 
 func isCoverName(base string) bool {

@@ -16,7 +16,11 @@ WORKDIR /src
 COPY . .
 # Overlay the built SPA so //go:embed build/* picks it up instead of the old stub.
 COPY --from=ui /build ./ui/build
-RUN CGO_ENABLED=1 go build -tags=netgo,sqlite_fts5 -o /out/navidrome .
+ARG UPSTREAM_VERSION
+ARG GIT_SHA
+RUN CGO_ENABLED=1 go build -tags=netgo,sqlite_fts5 \
+    -ldflags="-X github.com/navidrome/navidrome/consts.gitTag=${UPSTREAM_VERSION}-s3 -X github.com/navidrome/navidrome/consts.gitSha=${GIT_SHA}" \
+    -o /out/navidrome .
 
 ########################################################################################################################
 ### Final runtime image.

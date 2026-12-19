@@ -29,13 +29,15 @@ var _ = Describe("Login limiting by the client IP from a trusted proxy's header"
 
 	BeforeEach(func() {
 		setupTestDB()
-		conf.Server.AuthRequestLimit = 3
-		conf.Server.AuthWindowLength = time.Minute
-		conf.Server.ClientIPHeader.Name = "CF-Connecting-IP"
-		conf.Server.ClientIPHeader.TrustedProxies = "127.0.0.1/32"
+		conf.Update(func(c *conf.Options) {
+			c.AuthRequestLimit = 3
+			c.AuthWindowLength = time.Minute
+			c.ClientIPHeader.Name = "CF-Connecting-IP"
+			c.ClientIPHeader.TrustedProxies = "127.0.0.1/32"
+		})
 
 		srv := server.New(ds, events.NoopBroker(), noopInsights{})
-		srv.MountRouter("Subsonic API", consts.URLPathSubsonicAPI, newRouter())
+		srv.MountRouter("Subsonic API", consts.URLPathSubsonicAPI, newRouter(nil))
 		app = srv
 	})
 

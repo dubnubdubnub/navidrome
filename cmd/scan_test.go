@@ -12,13 +12,22 @@ import (
 )
 
 var _ = Describe("trackScanInteractively", func() {
+	It("reports a cancelled scan to the command", func() {
+		ctx, cancel := context.WithCancel(GinkgoT().Context())
+		cancel()
+		progress := make(chan *scanner.ProgressInfo)
+		changed, err := trackScanInteractively(ctx, progress)
+		Expect(changed).To(BeFalse())
+		Expect(err).To(MatchError(context.Canceled))
+	})
+
 	It("reports changes and scan errors", func() {
 		progress := make(chan *scanner.ProgressInfo, 2)
 		progress <- &scanner.ProgressInfo{ChangesDetected: true}
 		progress <- &scanner.ProgressInfo{Error: "scan failed"}
 		close(progress)
 
-		changesDetected, err := trackScanInteractively(context.Background(), progress)
+		changesDetected, err := trackScanInteractively(GinkgoT().Context(), progress)
 		Expect(changesDetected).To(BeTrue())
 		Expect(err).To(MatchError("scan failed"))
 	})

@@ -37,8 +37,11 @@ type Server struct {
 
 func New(ds model.DataStore, broker events.Broker, insights metrics.Insights) *Server {
 	s := &Server{ds: ds, broker: broker, insights: insights}
-	initialSetup(ds)
-	auth.Init(s.ds)
+	ctx := context.TODO()
+	if err := initialSetup(ctx, ds); err != nil {
+		log.Fatal("Error running initial setup", err)
+	}
+	auth.Init(ctx, s.ds)
 	s.initRoutes()
 	s.mountAuthenticationRoutes()
 	s.mountRootRedirector()
@@ -48,7 +51,7 @@ func New(ds model.DataStore, broker events.Broker, insights metrics.Insights) *S
 }
 
 func (s *Server) MountRouter(description, urlPath string, subRouter http.Handler) {
-	urlPath = path.Join(conf.Server.BasePath, urlPath)
+	urlPath = path.Join(conf.Server().BasePath, urlPath)
 	log.Info(fmt.Sprintf("Mounting %s routes", description), "path", urlPath)
 	s.router.Group(func(r chi.Router) {
 		r.Mount(urlPath, subRouter)
@@ -86,13 +89,13 @@ func (s *Server) Run(ctx context.Context, addr string, port int, tlsCert string,
 	var err error
 	if after, ok := strings.CutPrefix(addr, "unix:"); ok {
 		socketPath := after
-		listener, err = createUnixSocketFile(socketPath, conf.Server.UnixSocketPerm)
+		listener, err = createUnixSocketFile(ctx, socketPath, conf.Server().UnixSocketPerm)
 		if err != nil {
 			return err
 		}
 	} else {
 		addr = fmt.Sprintf("%s:%d", addr, port)
-		listener, err = net.Listen("tcp", addr)
+		listener, err = (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 		if err != nil {
 			return fmt.Errorf("creating tcp listener: %w", err)
 		}
@@ -137,7 +140,7 @@ func (s *Server) Run(ctx context.Context, addr string, port int, tlsCert string,
 
 	// Try to stop the HTTP server gracefully
 	log.Info(ctx, "Stopping HTTP server")
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	server.SetKeepAlivesEnabled(false)
 	if err := server.Shutdown(ctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
@@ -146,13 +149,13 @@ func (s *Server) Run(ctx context.Context, addr string, port int, tlsCert string,
 	return nil
 }
 
-func createUnixSocketFile(socketPath string, socketPerm string) (net.Listener, error) {
+func createUnixSocketFile(ctx context.Context, socketPath string, socketPerm string) (net.Listener, error) {
 	// Remove the socket file if it already exists
 	if err := os.Remove(socketPath); err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("removing previous unix socket file: %w", err)
 	}
 	// Create listener
-	listener, err := net.Listen("unix", socketPath)
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "unix", socketPath)
 	if err != nil {
 		return nil, fmt.Errorf("creating unix socket listener: %w", err)
 	}
@@ -169,12 +172,12 @@ func createUnixSocketFile(socketPath string, socketPerm string) (net.Listener, e
 }
 
 func (s *Server) initRoutes() {
-	s.appRoot = path.Join(conf.Server.BasePath, consts.URLPathUI)
+	s.appRoot = path.Join(conf.Server().BasePath, consts.URLPathUI)
 
 	r := chi.NewRouter()
 
-	if proxies, err := conf.ParseTrustedProxies(conf.Server.ClientIPHeader.TrustedProxies); err == nil && len(proxies) > 0 {
-		log.Info("Taking the client IP from a header set by trusted proxies", "header", conf.Server.ClientIPHeader.Name,
+	if proxies, err := conf.ParseTrustedProxies(conf.Server().ClientIPHeader.TrustedProxies); err == nil && len(proxies) > 0 {
+		log.Info("Taking the client IP from a header set by trusted proxies", "header", conf.Server().ClientIPHeader.Name,
 			"trustedProxies", proxies)
 	}
 
@@ -194,12 +197,12 @@ func (s *Server) initRoutes() {
 	}
 
 	// Mount the Native API /events endpoint with all default middlewares, adding the authentication middlewares
-	if conf.Server.DevActivityPanel {
+	if conf.Server().DevActivityPanel {
 		r.Group(func(r chi.Router) {
 			r.Use(defaultMiddlewares...)
 			r.Use(Authenticator(s.ds))
 			r.Use(JWTRefresher)
-			r.Handle(path.Join(conf.Server.BasePath, consts.URLPathNativeAPI, "events"), s.broker)
+			r.Handle(path.Join(conf.Server().BasePath, consts.URLPathNativeAPI, "events"), s.broker)
 		})
 	}
 
@@ -213,13 +216,13 @@ func (s *Server) initRoutes() {
 
 func (s *Server) mountAuthenticationRoutes() chi.Router {
 	r := s.router
-	return r.Route(path.Join(conf.Server.BasePath, "/auth"), func(r chi.Router) {
+	return r.Route(path.Join(conf.Server().BasePath, "/auth"), func(r chi.Router) {
 		r.Use(LimitLoginBody)
-		if conf.Server.AuthRequestLimit > 0 {
-			log.Info("Login rate limit set", "requestLimit", conf.Server.AuthRequestLimit,
-				"windowLength", conf.Server.AuthWindowLength)
+		if conf.Server().AuthRequestLimit > 0 {
+			log.Info("Login rate limit set", "requestLimit", conf.Server().AuthRequestLimit,
+				"windowLength", conf.Server().AuthWindowLength)
 
-			rateLimiter := ClientIPRateLimiter(conf.Server.AuthRequestLimit, conf.Server.AuthWindowLength)
+			rateLimiter := ClientIPRateLimiter(conf.Server().AuthRequestLimit, conf.Server().AuthWindowLength)
 			r.With(rateLimiter).Post("/login", login(s.ds))
 		} else {
 			log.Warn("Login rate limit is disabled! Consider enabling it to be protected against brute-force attacks")
@@ -230,7 +233,7 @@ func (s *Server) mountAuthenticationRoutes() chi.Router {
 	})
 }
 
-// Serve UI app assets
+// mountRootRedirector redirects the root path to the UI app
 func (s *Server) mountRootRedirector() {
 	r := s.router
 	// Redirect root to UI URL
@@ -254,7 +257,7 @@ func (s *Server) frontendAssetsHandler() http.Handler {
 // It provides detailed error messages for common issues like encrypted private keys.
 func validateTLSCertificates(certFile, keyFile string) error {
 	// Read the key file to check for encryption
-	keyData, err := os.ReadFile(keyFile) //nolint:gosec
+	keyData, err := os.ReadFile(keyFile)
 	if err != nil {
 		return fmt.Errorf("reading TLS key file: %w", err)
 	}

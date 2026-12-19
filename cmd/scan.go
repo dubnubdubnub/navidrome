@@ -39,8 +39,8 @@ var scanCmd = &cobra.Command{
 	Use:   "scan",
 	Short: "Scan music folder",
 	Long:  "Scan music folder for updates",
-	Run: func(cmd *cobra.Command, args []string) {
-		runScanner(cmd.Context())
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runScanner(cmd.Context())
 	},
 }
 
@@ -60,12 +60,18 @@ func trackScanInteractively(ctx context.Context, progress <-chan *scanner.Progre
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		scanErrors = append(scanErrors, err)
+	}
+	if len(scanErrors) > 0 {
+		return changesDetected, errors.Join(scanErrors...)
+	}
 	if fullScan {
 		log.Info("Finished full rescan")
 	} else {
 		log.Info("Finished rescan")
 	}
-	return changesDetected, errors.Join(scanErrors...)
+	return changesDetected, nil
 }
 
 func trackScanAsSubprocess(ctx context.Context, progress <-chan *scanner.ProgressInfo) {
@@ -78,7 +84,7 @@ func trackScanAsSubprocess(ctx context.Context, progress <-chan *scanner.Progres
 	}
 }
 
-func runScanner(ctx context.Context) {
+func runScanner(ctx context.Context) error {
 	sqlDB := db.Db()
 	defer db.Db().Close()
 	ds := persistence.New(sqlDB)
@@ -120,10 +126,11 @@ func runScanner(ctx context.Context) {
 	// Wait for the scanner to finish
 	if subprocess {
 		trackScanAsSubprocess(ctx, progress)
-	} else {
-		changesDetected, scanErr := trackScanInteractively(ctx, progress)
-		runPostScanAnalysis(ctx, changesDetected, effectiveFullScan, scanErr)
+		return nil
 	}
+	changesDetected, scanErr := trackScanInteractively(ctx, progress)
+	runPostScanAnalysis(ctx, changesDetected, effectiveFullScan, scanErr)
+	return scanErr
 }
 
 func runPostScanAnalysis(ctx context.Context, changesDetected, effectiveFullScan bool, scanErr error) {

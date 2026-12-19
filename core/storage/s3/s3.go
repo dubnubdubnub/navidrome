@@ -59,12 +59,19 @@ func newS3Storage(u url.URL) storage.Storage {
 }
 
 func (s *s3Storage) connect() (*minio.Client, error) {
+	u := s.u
+	root := ""
+	if u.Host == "" {
+		root = "/" + s.bucket
+	}
+	if s.bucket == "" || strings.ContainsAny(s.bucket, "/:") || s.bucket == "." || s.bucket == ".." ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+		(u.EscapedPath() != root && u.EscapedPath() != root+"/") {
+		return nil, fmt.Errorf("s3: expected a bucket root (s3://bucket)")
+	}
 	cfg := loadConfig()
 	if cfg.Endpoint == "" {
 		return nil, fmt.Errorf("s3: no endpoint configured (set S3.Endpoint or ND_S3_ENDPOINT)")
-	}
-	if s.bucket == "" {
-		return nil, fmt.Errorf("s3: no bucket in library path %q", s.u.String())
 	}
 
 	host, useSSL := normalizeEndpoint(cfg.Endpoint, cfg.UseSSL)
@@ -94,7 +101,7 @@ func (s *s3Storage) FS() (storage.MusicFS, error) {
 		sfs := &s3FS{client: client, bucket: s.bucket}
 		// Build the tag extractor against this fs.FS, mirroring local storage's
 		// selection logic (fall back to the default if the configured one is missing).
-		id := conf.Server.Scanner.Extractor
+		id := conf.Server().Scanner.Extractor
 		ctor, ok := local.GetExtractor(id)
 		if !ok || ctor == nil {
 			if id != "" && id != consts.DefaultScannerExtractor {
@@ -106,6 +113,7 @@ func (s *s3Storage) FS() (storage.MusicFS, error) {
 			s.initSt = fmt.Errorf("s3: no tag extractor registered (default %q missing)", consts.DefaultScannerExtractor)
 			return
 		}
+		sfs.newExtractor = ctor
 		sfs.extractor = ctor(sfs, "s3://"+s.bucket)
 		s.initFS = sfs
 	})
@@ -126,13 +134,14 @@ type s3Config struct {
 }
 
 func loadConfig() s3Config {
+	current := conf.Server().S3
 	c := s3Config{
-		Endpoint:  conf.Server.S3.Endpoint,
-		Region:    conf.Server.S3.Region,
-		AccessKey: conf.Server.S3.AccessKey,
-		SecretKey: conf.Server.S3.SecretKey,
-		PathStyle: conf.Server.S3.PathStyle,
-		UseSSL:    conf.Server.S3.UseSSL,
+		Endpoint:  current.Endpoint,
+		Region:    current.Region,
+		AccessKey: current.AccessKey,
+		SecretKey: current.SecretKey,
+		PathStyle: current.PathStyle,
+		UseSSL:    current.UseSSL,
 	}
 	// Environment fallbacks (useful for test harnesses / containers).
 	c.Endpoint = firstNonEmpty(c.Endpoint, os.Getenv("ND_S3_ENDPOINT"))
@@ -182,9 +191,10 @@ func normalizeEndpoint(endpoint string, defaultSSL bool) (host string, useSSL bo
 
 // s3FS implements storage.MusicFS over a single S3 bucket.
 type s3FS struct {
-	client    *minio.Client
-	bucket    string
-	extractor local.Extractor
+	client       *minio.Client
+	bucket       string
+	extractor    local.Extractor
+	newExtractor local.ExtractorConstructor
 }
 
 var (
@@ -195,13 +205,17 @@ var (
 )
 
 func (sfs *s3FS) ReadTags(paths ...string) (map[string]metadata.Info, error) {
-	res, err := sfs.extractor.Parse(paths...)
+	return readTags(sfs, sfs.extractor, paths...)
+}
+
+func readTags(source fs.FS, extractor local.Extractor, paths ...string) (map[string]metadata.Info, error) {
+	res, err := extractor.Parse(paths...)
 	if err != nil {
 		return nil, err
 	}
 	for p, v := range res {
 		if v.FileInfo == nil {
-			info, err := sfs.Stat(p)
+			info, err := fs.Stat(source, p)
 			if err != nil {
 				return nil, err
 			}

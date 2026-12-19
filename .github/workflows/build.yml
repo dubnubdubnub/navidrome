@@ -10,6 +10,7 @@ on:
 
 env:
   IMAGE: ghcr.io/dubnubdubnub/navidrome-s3
+  UPSTREAM_VERSION: '0.65.0'
   # docker/build-push-action v6 uploads a `.dockerbuild` build-record artifact per build
   # by default (90-day retention), which counts against the account's GitHub artifact
   # storage quota (hit 2026-11-21; it blocked infra's deploys). Off: the build summary stays.
@@ -21,7 +22,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - uses: actions/setup-go@v6
         with:
@@ -30,7 +34,11 @@ jobs:
       # Same package set and tags as upstream's pipeline.yml "Test Go code" job (which only
       # runs for PRs against master, so it never runs on this fork's branches).
       - name: Go tests
-        run: go test -shuffle=on -tags netgo,sqlite_fts5 $(go list ./... | grep -v '/plugins$')
+        shell: bash
+        run: |
+          packages=$(go list ./... | grep -v '/plugins$')
+          mapfile -t targets <<< "$packages"
+          go test -shuffle=on -tags netgo,sqlite_fts5 "${targets[@]}"
 
       - uses: actions/setup-node@v6
         with:
@@ -51,12 +59,15 @@ jobs:
       contents: write # to commit the deploy/ tag write-back (push to feat/s3-streaming only)
       packages: write # to push to GHCR with the ephemeral GITHUB_TOKEN
     env:
-      # A PR image is tagged with the PR head SHA so it can be pinned and verified before merge.
+      # Record the upstream release and the exact fork commit in both the tag and binary.
       TAG: ${{ github.event.pull_request.head.sha || github.sha }}
       # Push only from this repo: a PR from a fork gets a read-only token.
       PUSH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat/s3-streaming' }}
 
       - uses: docker/login-action@v3
         if: env.PUSH == 'true'
@@ -70,18 +81,27 @@ jobs:
           context: .
           file: Dockerfile.s3
           push: ${{ env.PUSH == 'true' }}
+          build-args: |
+            UPSTREAM_VERSION=${{ env.UPSTREAM_VERSION }}
+            GIT_SHA=${{ env.TAG }}
           tags: |
-            ${{ env.IMAGE }}:${{ env.TAG }}
+            ${{ env.IMAGE }}:${{ env.UPSTREAM_VERSION }}-s3-${{ env.TAG }}
 
       - name: Write image tag into deploy/ and commit back
         # Only a push/dispatch build of feat/s3-streaming itself deploys; a PR build, or a dispatch
         # on another branch, just publishes the image.
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feat/s3-streaming'
         run: |
-          curl -sL https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.4.3/kustomize_v5.4.3_linux_amd64.tar.gz | tar xz
-          (cd deploy && ../kustomize edit set image ${{ env.IMAGE }}=${{ env.IMAGE }}:${{ github.sha }})
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/kustomize.tar.gz" https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.4.3/kustomize_v5.4.3_linux_amd64.tar.gz
+          echo "3669470b454d865c8184d6bce78df05e977c9aea31c30df3c669317d43bcc7a7  $RUNNER_TEMP/kustomize.tar.gz" | sha256sum --check --strict -
+          tar xzf "$RUNNER_TEMP/kustomize.tar.gz" kustomize
+          (cd deploy && ../kustomize edit set image "$IMAGE=$IMAGE:$UPSTREAM_VERSION-s3-$TAG")
           git config user.name "ci-bot"
           git config user.email "ci@dubnubdubnub"
           git add deploy/kustomization.yaml
-          git commit -m "ci: deploy ${{ github.sha }} [skip ci]" || { echo "no deploy change"; exit 0; }
-          git push
+          if git diff --cached --quiet; then
+            echo "no deploy change"
+            exit 0
+          fi
+          git commit -m "ci: deploy $TAG [skip ci]"
+          git push origin HEAD:refs/heads/feat/s3-streaming
